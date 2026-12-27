@@ -1,0 +1,6 @@
+outs:
+- md5: 389e2f9748f6dc24f34ff79389429793.dir
+  size: 448432851
+  nfiles: 144981
+  hash: md5
+  path: cnr_ext

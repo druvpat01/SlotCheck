@@ -1,0 +1,4 @@
+pandas
+dvc
+pillow
+matplotlib 
