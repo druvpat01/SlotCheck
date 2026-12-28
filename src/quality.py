@@ -10,6 +10,7 @@ from PIL import Image
 
 IN = Path("data/manifests/cnr_ext_split.csv")
 OUT = Path("data/manifests/cnr_ext_final.csv")
+CORRECTIONS = Path("data/manifests/label_corrections.csv")
 BLANK_CONTRAST = 2.0      # below this, the image is one flat colour
 MIN_SIDE = 32             # smaller than this has too little detail
 MIN_BRIGHTNESS = 15.0     # darker than this: nobody can see what is there
@@ -30,6 +31,22 @@ def measure(path):
            - 4 * grey[1:-1, 1:-1])
     result.update(brightness=grey.mean(), contrast=grey.std(), sharpness=lap.var())
     return result
+
+
+def apply_corrections(df, fixes):
+    """Replace labels that we proved wrong. The original files stay untouched."""
+    if fixes["file"].duplicated().any():
+        raise ValueError("The same file is corrected twice")
+    df = df.copy()
+    for fix in fixes.itertuples():
+        match = df["file"] == fix.file
+        if match.sum() != 1:
+            raise ValueError(f"Expected 1 image, found {match.sum()}: {fix.file}")
+        if df.loc[match, "label"].item() != fix.old:
+            raise ValueError(f"Old label does not match: {fix.file}")
+        df.loc[match, "label"] = fix.new
+    print("Labels corrected:", len(fixes))
+    return df
 
 
 def assign_status(df):
@@ -73,6 +90,7 @@ def save_gallery(df, out="reports/quality_gallery.png", n=10):
 
 def main():
     df = pd.read_csv(IN, dtype={"time": str})
+    df = apply_corrections(df, pd.read_csv(CORRECTIONS))
     print("Measuring images, this takes a few minutes...")
 
     with ProcessPoolExecutor() as pool:        # uses all CPU cores

@@ -7,3 +7,4 @@ docs/
 mlruns/
 .env
 commands
+CLAUDE.md

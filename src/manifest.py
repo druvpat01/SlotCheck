@@ -3,7 +3,7 @@ from pathlib import Path
 import pandas as pd
 
 ROOT = Path("data/raw/cnr_ext")
-OUT = Path("data/manifests/cnt_ext.csv")
+OUT = Path("data/manifests/cnr_ext.csv")
 PATTERN = re.compile(r"([SOR])_(\d{4}-\d{2}-\d{2})_(\d{2}.\d{2})_C0(\d)_(\d+)\.jpg")    # W date time cam_id slot_id 
 WEATHER = {"S" : "sunny", "O": "overcast", "R": "rainy"}
 
