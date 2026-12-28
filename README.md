@@ -67,6 +67,8 @@ These findings shaped [split.py](src/spotcheck/data/split.py). Whole days go to 
 
 Every split that we use contains weekdays, weekends and all three weather types.
 
+**How the split is stored.** No image is copied or moved into `train` or `test` folders. `split.py` writes a `split` column in the table, and later code picks its images by filtering on that column. This keeps one copy of the data, and the split can be rebuilt from code at any time.
+
 ### 4. Removed near duplicates
 
 An empty slot can look the same on two different days, so splitting by day is not enough. We gave each image a 64-bit fingerprint (dHash) and compared every training image with all validation, calibration and test images. If the closest match differed by 2 bits or fewer, the training image was removed.
@@ -88,13 +90,85 @@ All four checks pass.
 
 ### 6. Checked image quality
 
-[quality.py](src/spotcheck/data/quality.py) measures every image and gives it a `status`. Images with a brightness below 15 are marked `too_dark` (743 images, 0.5%) and later steps skip them. No image is deleted. Difficult images with glare, fog or blur are kept on purpose.
+[quality.py](src/spotcheck/data/quality.py) opens every image and measures its size, colour mode, brightness, contrast and sharpness. It then gives each image a `status`:
+
+| Status | Meaning | Images |
+|---|---|---|
+| `ok` | Usable | 144,222 |
+| `too_dark` | Average brightness below 15 (out of 255) | 743 (0.5%) |
+
+The script also checks for unreadable files, images smaller than 32 pixels, and identical files with opposite labels. It found none.
+
+- **Why a darkness limit?** Below 15, a person cannot see what is in the picture, so the label cannot be learned from it. The finished app must apply the same rule and answer `unsure`.
+- **Dark images are marked, not deleted.** They stay on disk and in the table, and later steps use only rows with `status == "ok"`.
+- **Difficult images stay.** Glare, fog, blur and branches happen in real use, so the model should learn from them.
 
 ### 7. Audited the labels
 
-We labelled 400 images without seeing the dataset's answer: 300 random ones and 100 difficult ones. In the random group, 1 of the 285 images we were sure about had a wrong label (0.4%, likely between 0.1% and 2.0%).
+**Why we did it.** A model learns from its labels and is scored against them. If many are wrong, it learns mistakes and the score cannot be trusted. We wanted to know how many labels are wrong, whether the mistakes follow a pattern, and which images are hard even for a person.
 
-The audit led to three corrections, listed with reasons in [label_corrections.csv](data/manifests/label_corrections.csv). `quality.py` applies them on every run, and the original label files stay untouched.
+**How we did it.** One person labelled 400 images as free, busy or unsure, without seeing the dataset's answer. 300 were picked at random to estimate the error rate. The other 100 were picked because they looked difficult: 50 dark ones and 50 busy ones with little sharpness.
+
+| Group | Images | Unsure | Disagreements among the rest |
+|---|---|---|---|
+| Random | 300 | 15 | 1 of 285 = 0.4% (likely 0.1% to 2.0%) |
+| Difficult | 100 | 25 | 1 of 75 = 1.3% (likely 0.2% to 7.2%) |
+
+**Finding 1: the labels are good, with a few isolated mistakes.** For both disagreements, we looked at the same spot earlier and later that day. Both labels were wrong, and this showed a third wrong label. In all three, the spot is empty but was labelled busy.
+
+![The same spot before and after each suspect image](reports/audit/neighbour_frames.png)
+
+We also viewed every other spot labelled busy in those two camera frames, and all of them were correct. Spots labelled free in those frames were not checked.
+
+**Finding 2: darkness is the main reason for being unsure.** Each of the 40 unsure images got one reason:
+
+| Reason | Images |
+|---|---|
+| Too dark | 19 |
+| Blur, fog or noise | 10 |
+| Plain ground with nothing to recognise | 7 |
+| View blocked | 2 |
+| Only part of a car visible | 1 |
+| Other | 1 |
+
+26 of the 40 have a brightness below 30, and so do all three that the dataset labels busy. Dark busy spots are therefore where our costliest mistake, calling a busy spot free, is most likely.
+
+![The 40 unsure images, darkest first](reports/audit/unsure_gallery.png)
+
+**What the audit changed**
+
+| Item | Result |
+|---|---|
+| Labels | 3 changed from busy to free: 2 in `test_new_day`, 1 in `val` |
+| Split | Not changed. Every image stayed in the same split |
+| Darkness limit | Kept at 15. A limit of 20 would refuse 190 more images, so we will decide again during evaluation |
+| Later checks | Measure how often busy spots with a brightness of 15 to 30 are called free |
+
+The corrections are listed with reasons in [label_corrections.csv](data/manifests/label_corrections.csv). `quality.py` applies them on every run, and stops if a file is missing or its old label is not the expected one. The original label files are never edited.
+
+We stopped searching by hand here. Later, the trained model's most confident errors will point to other labels worth checking.
+
+### 8. Where the data stands now
+
+Each step writes a new table and leaves the earlier one untouched:
+
+| Table | Made by | Adds |
+|---|---|---|
+| `cnr_ext.csv` | `manifest.py` | One row per image, with its label |
+| `cnr_ext_split.csv` | `split.py` | `split` |
+| `cnr_ext_final.csv` | `quality.py` | Corrected labels, measurements and `status` |
+
+All later code reads `cnr_ext_final.csv`. After leaving out the dark images, these are the usable numbers:
+
+| Split | Images | Too dark | Usable | Busy among usable |
+|---|---|---|---|---|
+| `train` | 46,607 | 204 | 46,403 | 59.8% |
+| `val` | 18,716 | 17 | 18,699 | 53.6% |
+| `calib` | 18,317 | 101 | 18,216 | 56.5% |
+| `test_new_day` | 23,876 | 178 | 23,698 | 46.9% |
+| `test_new_camera` | 8,111 | 37 | 8,074 | 45.5% |
+
+The code that loads these images for training is not written yet. It comes with the next stages.
 
 ## What we are taking care of
 
