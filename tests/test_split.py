@@ -1,6 +1,8 @@
 import pandas as pd
 
-df = pd.read_csv("data/manifests/cnr_ext_split.csv", dtype={"time": str})
+from spotcheck.paths import SPLIT
+
+df = pd.read_csv(SPLIT, dtype={"time": str})
 used = df[~df["split"].str.startswith("unused")]
 train = used[used["split"] == "train"]
 rest = used[used["split"] != "train"]

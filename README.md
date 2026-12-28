@@ -2,7 +2,7 @@
 
 A binary image classifier that looks at a small photo of one parking slot and answers: is it **free (0)** or **busy (1)**?
 
-**Status:** the data stage is done: a clean manifest, a leak-proof split, and data tracking. No model has been trained yet.
+**Status:** the data stage is done: a clean manifest, a leak-proof split, quality checks, a label audit and data tracking. No model has been trained yet.
 
 We started with the data because it decides whether the final score can be trusted. The images come from fixed cameras that photograph the same slots again and again, so a random split would put almost identical photos in both training and test. The model would score well by remembering, not learning.
 
@@ -18,7 +18,7 @@ We started with the data because it decides whether the final score can be trust
 | Exploration | Jupyter notebook |
 | Data versioning | DVC |
 | Code versioning | Git |
-| Split checks | pytest |
+| Data checks | pytest |
 
 ## Data
 
@@ -33,7 +33,7 @@ CNR-EXT covers 9 cameras, 164 slots and 23 days (November 2015 to February 2016)
 
 ### 1. Built a manifest
 
-[src/manifest.py](src/manifest.py) turns the image folders into one table with one row per image. Weather, day, time, camera and slot come from the file name, and the label comes from the dataset's label files. The script stops if an image has two different labels.
+[manifest.py](src/spotcheck/data/manifest.py) turns the image folders into one table with one row per image. Weather, day, time, camera and slot come from the file name, and the label comes from the dataset's label files. The script stops if an image has two different labels.
 
 Every image had a label and every label had an image, so no rows were lost.
 
@@ -49,11 +49,11 @@ Every image had a label and every label had an image, so no rows were lost.
 | 174 images are almost blank, mostly black | Their labels cannot be learned from the picture |
 | 115 images are grayscale, and about 2% are not 150×150 | Images need one common format before training |
 
-![Sample images from each camera](reports/manifests/cam_snapshots.png)
+![Sample images from each camera](reports/manifest/camera_samples.png)
 
 ### 3. Split by day and camera
 
-These findings shaped [src/split.py](src/split.py). Whole days go to a single split, and cameras 1 and 7 are kept out of training completely.
+These findings shaped [split.py](src/spotcheck/data/split.py). Whole days go to a single split, and cameras 1 and 7 are kept out of training completely.
 
 | Split | Days | Images | Busy | Purpose |
 |---|---|---|---|---|
@@ -77,7 +77,7 @@ This removed **620 images, 83% of them free slots**. Below, removed training ima
 
 ### 5. Tested the split
 
-[tests/test_splits.py](tests/test_splits.py) checks that:
+[tests/test_split.py](tests/test_split.py) checks that:
 
 - no day appears in both training and evaluation
 - cameras 1 and 7 appear only in `test_new_camera`
@@ -85,6 +85,16 @@ This removed **620 images, 83% of them free slots**. Below, removed training ima
 - every split has both labels
 
 All four checks pass.
+
+### 6. Checked image quality
+
+[quality.py](src/spotcheck/data/quality.py) measures every image and gives it a `status`. Images with a brightness below 15 are marked `too_dark` (743 images, 0.5%) and later steps skip them. No image is deleted. Difficult images with glare, fog or blur are kept on purpose.
+
+### 7. Audited the labels
+
+We labelled 400 images without seeing the dataset's answer: 300 random ones and 100 difficult ones. In the random group, 1 of the 285 images we were sure about had a wrong label (0.4%, likely between 0.1% and 2.0%).
+
+The audit led to three corrections, listed with reasons in [label_corrections.csv](data/manifests/label_corrections.csv). `quality.py` applies them on every run, and the original label files stay untouched.
 
 ## What we are taking care of
 
@@ -96,11 +106,12 @@ All four checks pass.
 
 - 73 slots are seen by both hidden and training cameras. `test_new_camera` therefore tests a new viewpoint, not a new parking lot.
 - Near duplicates are removed only between training and evaluation, not inside a split.
-- Almost blank images are still in the data, including some in the test sets.
+- There is no real night coverage: about 17% of images at 17:00 are refused as too dark.
+- The input must be a crop of a known parking spot. A road or a random picture is out of scope, and the model may answer it wrongly.
 
 ## What comes next
 
-1. Decide what to do with the blank images, and convert all images to RGB at one size.
+1. Write one shared preprocessing function (RGB, one size, normalised), then augmentation.
 2. Train a simple baseline, then a stronger model, and track the experiments.
 3. Report results per class, camera, weather and time of day to catch shortcuts.
 4. Use `calib` to set the confidence scores and threshold.
@@ -111,15 +122,21 @@ All four checks pass.
 
 ```text
 ├── data/
-│   ├── raw/                 # images, tracked by DVC
-│   └── manifests/           # cnr_ext.csv, cnr_ext_split.csv
-├── reports/                 # saved outputs and figures
-├── src/
-│   ├── manifest.py          # images + labels -> one table
-│   └── split.py             # splits + near-duplicate removal
-├── tests/test_splits.py     # leakage checks
-├── playbook.ipynb           # exploration
-└── requirements.txt
+│   ├── raw/                     # images, tracked by DVC
+│   ├── manifests/               # tables: one row per image, plus corrections and notes
+│   └── reference/               # official split lists, not in Git
+├── notebooks/                   # exploration
+├── reports/                     # figures, one folder per stage
+│   ├── manifest/
+│   ├── split/
+│   ├── quality/
+│   └── audit/
+├── src/spotcheck/
+│   ├── paths.py                 # every file location in one place
+│   ├── data/                    # the pipeline: manifest -> split -> quality
+│   └── audit/                   # tools for checking images and labels by eye
+├── tests/
+└── pyproject.toml               # dependencies and package settings
 ```
 
 ## How to run
@@ -128,7 +145,7 @@ Run everything from the project root.
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt pytest
+pip install -e ".[dev]"
 ```
 
 The DVC storage is a local folder, so `dvc pull` works only on a machine that has it. Otherwise, download the two dataset archives and unzip them:
@@ -139,9 +156,13 @@ unzip CNR-EXT-Patches-150x150.zip -d data/raw/cnr_ext
 unzip CNRPark-Patches-150x150.zip -d data/raw/cnrpark
 ```
 
-Then create the split and check it. The manifest is already in the repository, and fingerprinting takes a few minutes.
+Then build the tables in this order and check them. The results are already in the repository, so this is only needed after a change. It takes a few minutes.
 
 ```bash
-python src/split.py
-python -m pytest tests
+python -m spotcheck.data.manifest
+python -m spotcheck.data.split
+python -m spotcheck.data.quality
+python -m pytest
 ```
+
+The audit tools run the same way, for example `python -m spotcheck.audit.blind_report`.

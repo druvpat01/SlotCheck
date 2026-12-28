@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import matplotlib
 matplotlib.use("TkAgg")     # changes the backend of matplotlib from agg to tkagg, which allows interactive display
 
@@ -7,8 +5,9 @@ import matplotlib.pyplot as plt
 import pandas as pd
 from PIL import Image
 
-IN = Path("data/manifests/cnr_ext_final.csv")
-OUT = Path("data/manifests/blind_labels.csv")
+from spotcheck.paths import BLIND_LABELS as OUT
+from spotcheck.paths import FINAL as IN
+
 KEYS = {"left": "free", "right": "busy", "down": "unsure"}
 
 

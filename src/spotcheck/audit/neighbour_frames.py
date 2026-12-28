@@ -1,11 +1,10 @@
-from pathlib import Path
-
 import matplotlib.pyplot as plt
-import pandas as pd
 from PIL import Image
 
-IN = Path("data/manifests/cnr_ext_final.csv")
-OUT = Path("reports/neighbour_frames.png")
+from spotcheck.audit.original_labels import load_with_original_labels
+from spotcheck.paths import AUDIT_REPORTS
+
+OUT = AUDIT_REPORTS / "neighbour_frames.png"
 SUSPECTS = ["S_2016-01-18_16.44_C05_268.jpg", "R_2015-12-22_09.21_C04_225.jpg"]
 EACH_SIDE = 3             # how many frames to show before and after
 
@@ -21,7 +20,7 @@ def find_neighbours(df, file, each_side=EACH_SIDE):
 
 
 def main():
-    df = pd.read_csv(IN, dtype={"time": str})
+    df = load_with_original_labels()
     width = 2 * EACH_SIDE + 1
     fig, axes = plt.subplots(len(SUSPECTS), width, squeeze=False,
                              figsize=(2.6 * width, 3.2 * len(SUSPECTS)))
@@ -37,7 +36,7 @@ def main():
             ax.imshow(Image.open(r["path"]).convert("RGB"))
             ax.set_title(f"{r['time']} {word}" + ("  <-- suspect" if suspect else ""),
                          color="red" if suspect else "black", fontsize=10)
-    OUT.parent.mkdir(exist_ok=True)
+    OUT.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(OUT, bbox_inches="tight", dpi=120)
     print("\nSaved", OUT)
 

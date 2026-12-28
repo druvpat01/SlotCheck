@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "spotcheck"
+version = "0.1.0"
+description = "Binary image classifier: is this parking spot free or busy?"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["dvc", "matplotlib", "numpy>=2.0", "pandas", "pillow"]
+
+[project.optional-dependencies]
+dev = ["ipykernel", "pytest"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/spotcheck"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

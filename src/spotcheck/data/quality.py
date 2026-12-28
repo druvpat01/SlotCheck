@@ -8,9 +8,10 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-IN = Path("data/manifests/cnr_ext_split.csv")
-OUT = Path("data/manifests/cnr_ext_final.csv")
-CORRECTIONS = Path("data/manifests/label_corrections.csv")
+from spotcheck.paths import CORRECTIONS, QUALITY_REPORTS
+from spotcheck.paths import FINAL as OUT
+from spotcheck.paths import SPLIT as IN
+
 BLANK_CONTRAST = 2.0      # below this, the image is one flat colour
 MIN_SIDE = 32             # smaller than this has too little detail
 MIN_BRIGHTNESS = 15.0     # darker than this: nobody can see what is there
@@ -63,7 +64,7 @@ def assign_status(df):
     return status
 
 
-def save_gallery(df, out="reports/quality_gallery.png", n=10):
+def save_gallery(df, out=QUALITY_REPORTS / "quality_gallery.png", n=10):
     """Part C: draw the most suspicious images, so that you can judge them."""
     ok = df[df["status"] == "ok"]
     busy = ok[ok["label"] == 1]
@@ -84,7 +85,7 @@ def save_gallery(df, out="reports/quality_gallery.png", n=10):
             ax.imshow(Image.open(r["path"]).convert("RGB"))
             word = "busy" if r["label"] == 1 else "free"
             ax.set_title(f"{word} {r[column]:.1f}", fontsize=8)
-    Path(out).parent.mkdir(exist_ok=True)
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, bbox_inches="tight")
 
 

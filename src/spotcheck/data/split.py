@@ -4,8 +4,10 @@ import matplotlib.pyplot as plt
 from pathlib import Path
 from PIL import Image
 
-IN = Path("data/manifests/cnr_ext.csv")
-OUT = Path("data/manifests/cnr_ext_split.csv")
+from spotcheck.paths import MANIFEST as IN
+from spotcheck.paths import SPLIT as OUT
+from spotcheck.paths import SPLIT_REPORTS
+
 HIDDEN_CAMERAS = [1, 7]
 MAX_DIST = 2          # fingerprints differing in 0-2 of 64 bits = near duplicate
 
@@ -53,7 +55,7 @@ def find_leaky_train(split, prints):
     return pairs
 
 
-def save_pairs(df, pairs, out="reports/duplicate_pairs.png", n=10):
+def save_pairs(df, pairs, out=SPLIT_REPORTS / "duplicate_pairs.png", n=10):
     """Draw removed training images (top) above their match (bottom)."""
     if not pairs:
         return
@@ -63,7 +65,7 @@ def save_pairs(df, pairs, out="reports/duplicate_pairs.png", n=10):
         for row, idx in enumerate(pairs[p]):
             axes[row, col].imshow(Image.open(df["path"].iloc[idx]))
             axes[row, col].axis("off")
-    Path(out).parent.mkdir(exist_ok=True)
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out)
 
 

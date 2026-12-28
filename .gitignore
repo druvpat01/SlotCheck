@@ -3,8 +3,8 @@ __pycache__/
 .pytest_cache/
 *.zip
 *.tar
-docs/
+data/reference/
 mlruns/
 .env
-commands
 CLAUDE.md
+*.egg-info/
