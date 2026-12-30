@@ -2,7 +2,7 @@
 
 A binary image classifier that looks at a small photo of one parking slot and answers: is it **free (0)** or **busy (1)**?
 
-**Status:** the data stage is done: a clean manifest, a leak-proof split, quality checks, a label audit and data tracking. No model has been trained yet.
+**Status:** the data and input stages are done: a clean manifest, a leak-proof split, quality checks, a label audit, and the code that prepares, augments and loads images for training. No model has been trained yet.
 
 We started with the data because it decides whether the final score can be trusted. The images come from fixed cameras that photograph the same slots again and again, so a random split would put almost identical photos in both training and test. The model would score well by remembering, not learning.
 
@@ -12,13 +12,15 @@ We started with the data because it decides whether the final score can be trust
 |---|---|
 | Language | Python 3.12 |
 | Tables and analysis | pandas |
-| Fingerprint maths | NumPy |
-| Reading images | Pillow |
+| Fingerprints and augmentation | NumPy |
+| Reading and transforming images | Pillow |
+| Loading batches for the model | PyTorch |
+| Checking our augmentations | torchvision |
 | Plots | Matplotlib |
 | Exploration | Jupyter notebook |
 | Data versioning | DVC |
 | Code versioning | Git |
-| Data checks | pytest |
+| Data and code checks | pytest |
 
 ## Data
 
@@ -168,7 +170,73 @@ All later code reads `cnr_ext_final.csv`. After leaving out the dark images, the
 | `test_new_day` | 23,876 | 178 | 23,698 | 46.9% |
 | `test_new_camera` | 8,111 | 37 | 8,074 | 45.5% |
 
-The code that loads these images for training is not written yet. It comes with the next stages.
+### 9. Prepared images for the model
+
+[preprocess.py](src/spotcheck/preprocessing/preprocess.py) turns any image into the numbers the model reads. Training and the future app will both use it, so they cannot drift apart. It applies, in order:
+
+1. EXIF rotation, because phones can store photos sideways
+2. RGB conversion
+3. Resize to 128×128
+4. Scale from 0–255 to 0–1
+5. Normalize each colour channel with the training-set mean and standard deviation
+
+[stats.py](src/spotcheck/preprocessing/stats.py) measured those values on the 46,403 usable training images only, so nothing leaks from the evaluation images:
+
+| Channel | Mean | Standard deviation |
+|---|---|---|
+| Red | 0.4093 | 0.1825 |
+| Green | 0.3994 | 0.1776 |
+| Blue | 0.3424 | 0.1855 |
+
+They are saved in [normalization.json](src/spotcheck/preprocessing/normalization.json).
+
+![Pixel values before and after normalization](reports/preprocessing/normalization.png)
+
+**What we found**
+
+- All 115 grayscale files are already marked `too_dark`, so training never sees them. The RGB conversion is still needed for other inputs.
+- 2.5% of the usable training images are not square, so resizing stretches them slightly. The most extreme size is 126×150, and we accepted that.
+
+### 10. Augmented the training images
+
+[augment.py](src/spotcheck/preprocessing/augment.py) makes random changes that imitate real conditions without changing the label. Validation, calibration and test images are never augmented.
+
+| Change | Imitates | Used on |
+|---|---|---|
+| Horizontal flip | A camera on the other side | 50% |
+| Crop to 80–100%, rotation up to 10°, mild tilt | A different camera position | 80% |
+| Brightness and contrast, up to 30% | Different time and weather | 80% |
+| Blur | A lens out of focus | 20% |
+| Noise | A cheap camera in low light | 30% |
+| JPEG compression | Low-quality files | 30% |
+| Random erasing, 2–15% of the image | A pole or branch in the way | 25% |
+
+We viewed 64 augmented images, and all of them could still be labelled correctly by eye. In the grid below, the coloured rectangles are the random erasing.
+
+![Original images and eight augmented versions of each](reports/preprocessing/augment_grid.png)
+
+**Checked against torchvision.** We ran both versions with the same settings on 200 images. Differences are in pixel levels from 0 to 255:
+
+| Change | Average | Largest | Reason |
+|---|---|---|---|
+| Flip, normalize, brightness | 0.000 | 0.000 | Same result |
+| Contrast | 0.962 | 4.287 | torchvision uses the average of a grayscale copy |
+| Perspective | 0.481 | 1.000 | Our version rounds to whole pixel levels |
+| Blur | 0.543 | 31.290 | Image borders are filled differently. Away from them, the largest gap is 2.6 |
+
+**Known effects**
+
+- Several changes can land on one image. In one batch, a dark car became hard to recognise after darkening, noise and erasing. Its label is correct.
+- In a sample of 1,000 images, about 0.1% fell below the darkness limit after augmentation.
+- We do not know yet whether augmentation improves the model. Training with and without it will show that.
+
+### 11. Built the data loader
+
+[dataset.py](src/spotcheck/data/dataset.py) reads, augments and normalizes images, and groups them into batches of 128.
+
+- Every epoch gets new random changes, but the same seed and number of workers repeat a run exactly.
+- Test sets are locked: loading one raises an error unless it is asked for explicitly.
+- It loads about 1,600 training images per second on a laptop CPU, so the model will be the slow part of training, not the loading.
 
 ## What we are taking care of
 
@@ -185,8 +253,8 @@ The code that loads these images for training is not written yet. It comes with 
 
 ## What comes next
 
-1. Write one shared preprocessing function (RGB, one size, normalised), then augmentation.
-2. Train a simple baseline, then a stronger model, and track the experiments.
+1. Build simple baselines: always guess the majority class, then logistic regression on HOG features.
+2. Train a small ResNet, compare it with a pretrained model, and track the experiments.
 3. Report results per class, camera, weather and time of day to catch shortcuts.
 4. Use `calib` to set the confidence scores and threshold.
 5. Run the two test sets once, at the end.
@@ -204,10 +272,12 @@ The code that loads these images for training is not written yet. It comes with 
 │   ├── manifest/
 │   ├── split/
 │   ├── quality/
-│   └── audit/
+│   ├── audit/
+│   └── preprocessing/
 ├── src/spotcheck/
 │   ├── paths.py                 # every file location in one place
-│   ├── data/                    # the pipeline: manifest -> split -> quality
+│   ├── data/                    # manifest -> split -> quality, and the PyTorch dataset
+│   ├── preprocessing/           # shared preprocessing, normalization values, augmentation
 │   └── audit/                   # tools for checking images and labels by eye
 ├── tests/
 └── pyproject.toml               # dependencies and package settings
@@ -219,6 +289,8 @@ Run everything from the project root.
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
+# Without an NVIDIA GPU, install the smaller CPU version of PyTorch first:
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 pip install -e ".[dev]"
 ```
 
@@ -236,7 +308,8 @@ Then build the tables in this order and check them. The results are already in t
 python -m spotcheck.data.manifest
 python -m spotcheck.data.split
 python -m spotcheck.data.quality
+python -m spotcheck.preprocessing.stats
 python -m pytest
 ```
 
-The audit tools run the same way, for example `python -m spotcheck.audit.blind_report`.
+The audit tools run the same way, for example `python -m spotcheck.audit.blind_report`. To look at the prepared images, run `spotcheck.audit.augment_check` and `spotcheck.audit.loader_check`.
