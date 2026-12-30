@@ -1,0 +1,4 @@
+weather,images,accuracy,busy_recall,free_recall,busy_called_free,free_called_busy,pr_auc
+overcast,9545,0.9880,0.9855,0.9895,54,61,0.9981
+rainy,4541,0.9795,0.9720,0.9932,82,11,0.9987
+sunny,4613,0.9684,0.9738,0.9539,88,58,0.9979
