@@ -15,3 +15,4 @@ REPORTS = Path("reports")
 SPLIT_REPORTS = REPORTS / "split"
 QUALITY_REPORTS = REPORTS / "quality"
 AUDIT_REPORTS = REPORTS / "audit"
+PREPROCESSING_REPORTS = REPORTS / "preprocessing"
