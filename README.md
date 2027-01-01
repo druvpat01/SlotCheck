@@ -2,7 +2,7 @@
 
 A binary image classifier that looks at a small photo of one parking slot and answers: is it **free (0)** or **busy (1)**?
 
-**Status:** the data and input stages are done: a clean manifest, a leak-proof split, quality checks, a label audit, and the code that prepares, augments and loads images for training. No model has been trained yet.
+**Status:** the data and input stages are done: a clean manifest, a leak-proof split, quality checks, a label audit, and the code that prepares, augments and loads images for training. Two simple baselines and a pretrained network have been compared on the validation images. Our own network, SpotNet, is built but not trained yet.
 
 We started with the data because it decides whether the final score can be trusted. The images come from fixed cameras that photograph the same slots again and again, so a random split would put almost identical photos in both training and test. The model would score well by remembering, not learning.
 
@@ -16,6 +16,9 @@ We started with the data because it decides whether the final score can be trust
 | Reading and transforming images | Pillow |
 | Loading batches for the model | PyTorch |
 | Checking our augmentations | torchvision |
+| Edge features (HOG) | scikit-image |
+| Simple models and metrics | scikit-learn |
+| Pretrained ResNet-18 | torchvision |
 | Plots | Matplotlib |
 | Exploration | Jupyter notebook |
 | Data versioning | DVC |
@@ -238,6 +241,39 @@ We viewed 64 augmented images, and all of them could still be labelled correctly
 - Test sets are locked: loading one raises an error unless it is asked for explicitly.
 - It loads about 1,600 training images per second on a laptop CPU, so the model will be the slow part of training, not the loading.
 
+### 12. Compared the first models
+
+Before training our own network, we need to know which score it has to beat. All results below are on the 18,699 usable validation images. The test sets are still closed.
+
+| Model | Accuracy | Busy called free | Free called busy | PR-AUC |
+|---|---|---|---|---|
+| Always answer "busy" | 53.58% | 0 | 8,680 | 0.5358 |
+| HOG + logistic regression | 98.11% | 224 (2.24%) | 130 | 0.9979 |
+| Frozen ResNet-18 + logistic regression | **99.49%** | **63 (0.63%)** | **32** | 0.9996 |
+
+- **HOG** ([baselines.py](src/spotcheck/models/baselines.py)) describes an image by the direction of its edges.
+- **Frozen ResNet-18** ([pretrained.py](src/spotcheck/models/pretrained.py)) uses features learned from ImageNet. The network itself is not trained on our images.
+- Both use the same classifier and no augmentation, so the difference comes from the features.
+
+**Against our targets**
+
+| Target | HOG | Frozen ResNet-18 |
+|---|---|---|
+| At most 2% of busy slots called free | 2.24%, missed | 0.63%, met |
+| At least 95% recall for both classes in every camera and weather type | 94.7% in camera 3, missed | Lowest is 97.7%, met |
+
+These are validation results. Unseen cameras and new days may be harder.
+
+**What the mistakes show**
+
+![Most confident mistakes of the frozen ResNet-18](reports/pretrained/frozen_mistakes.png)
+
+- Dark cars on asphalt and cars behind branches are often missed.
+- A neighbouring car that is partly in view can make a free slot look busy.
+- Two of these "mistakes" are wrong labels, both in the frame where a car arrives. We will correct them together with others during error analysis.
+
+**Our own network.** [spotnet.py](src/spotcheck/models/spotnet.py) contains SpotNet, a small ResNet with 2.8 million parameters, a quarter of ResNet-18. It is not trained yet. Its first loss is 0.6931, as expected for a model that starts by answering 50/50. One image takes well under our 50 ms limit on a laptop CPU, without counting image loading.
+
 ## What we are taking care of
 
 - **Leakage:** handled by day, by camera and by image similarity.
@@ -253,8 +289,8 @@ We viewed 64 augmented images, and all of them could still be labelled correctly
 
 ## What comes next
 
-1. Build simple baselines: always guess the majority class, then logistic regression on HOG features.
-2. Train a small ResNet, compare it with a pretrained model, and track the experiments.
+1. Write the training script and check that SpotNet can memorise 32 images.
+2. Train SpotNet, fine-tune the pretrained ResNet-18, and track the experiments.
 3. Report results per class, camera, weather and time of day to catch shortcuts.
 4. Use `calib` to set the confidence scores and threshold.
 5. Run the two test sets once, at the end.
@@ -273,11 +309,15 @@ We viewed 64 augmented images, and all of them could still be labelled correctly
 │   ├── split/
 │   ├── quality/
 │   ├── audit/
-│   └── preprocessing/
+│   ├── preprocessing/
+│   ├── baselines/
+│   └── pretrained/
 ├── src/spotcheck/
 │   ├── paths.py                 # every file location in one place
 │   ├── data/                    # manifest -> split -> quality, and the PyTorch dataset
 │   ├── preprocessing/           # shared preprocessing, normalization values, augmentation
+│   ├── models/                  # baselines, SpotNet, pretrained ResNet-18
+│   ├── evaluation/              # metrics, overall and per camera, weather, hour and day
 │   └── audit/                   # tools for checking images and labels by eye
 ├── tests/
 └── pyproject.toml               # dependencies and package settings
@@ -310,6 +350,14 @@ python -m spotcheck.data.split
 python -m spotcheck.data.quality
 python -m spotcheck.preprocessing.stats
 python -m pytest
+```
+
+To repeat the model comparison:
+
+```bash
+python -m spotcheck.models.baselines
+python -m spotcheck.models.spotnet       # shapes, parameters and speed
+python -m spotcheck.models.pretrained    # about 8 minutes on a laptop CPU
 ```
 
 The audit tools run the same way, for example `python -m spotcheck.audit.blind_report`. To look at the prepared images, run `spotcheck.audit.augment_check` and `spotcheck.audit.loader_check`.
